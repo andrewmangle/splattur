@@ -1,0 +1,704 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Splattur | Case-Based Hiring Network</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        'mono': ['IBM Plex Mono', 'monospace'],
+                        'serif': ['Instrument Serif', 'serif'],
+                        'sans': ['DM Sans', 'sans-serif'],
+                    },
+                    colors: {
+                        'ink': '#0a0a0a',
+                        'paper': '#fafaf8',
+                        'splat': '#7c3aed',
+                        'noise': '#a3a3a3',
+                        'evidence': '#059669',
+                        'caution': '#d97706',
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        * { -webkit-font-smoothing: antialiased; }
+        body { background: #fafaf8; color: #0a0a0a; }
+        .gradient-mesh {
+            background: radial-gradient(ellipse at 0% 0%, rgba(124, 58, 237, 0.04) 0%, transparent 50%),
+                        radial-gradient(ellipse at 100% 100%, rgba(5, 150, 105, 0.03) 0%, transparent 50%), #fafaf8;
+        }
+        .splat-line { background: repeating-linear-gradient(90deg, #7c3aed 0px, #7c3aed 2px, transparent 2px, transparent 8px); height: 1px; }
+        .case-card { transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
+        .case-card:hover { transform: translateY(-2px); box-shadow: 0 20px 40px -12px rgba(124, 58, 237, 0.15); }
+        textarea:focus, input:focus, select:focus { outline: none; border-color: #7c3aed; }
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #d4d4d4; border-radius: 3px; }
+        .splat-gradient { background: linear-gradient(135deg, #7c3aed 0%, #5b21b6 100%); }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+    <script type="text/babel">
+        const { useState, useEffect, createContext, useContext } = React;
+
+        // ======================
+        // API Configuration
+        // ======================
+        const API_BASE = '/api';  // Relative path works in production
+
+        const api = {
+            async request(endpoint, options = {}) {
+                const token = localStorage.getItem('splattur_token');
+                const headers = {
+                    'Content-Type': 'application/json',
+                    ...(token && { 'Authorization': `Bearer ${token}` }),
+                    ...options.headers
+                };
+                
+                try {
+                    const res = await fetch(`${API_BASE}${endpoint}`, { ...options, headers });
+                    const data = await res.json();
+                    if (!res.ok) throw new Error(data.error || 'Request failed');
+                    return data;
+                } catch (err) {
+                    console.error('API Error:', err);
+                    throw err;
+                }
+            },
+            
+            get: (endpoint) => api.request(endpoint),
+            post: (endpoint, body) => api.request(endpoint, { method: 'POST', body: JSON.stringify(body) }),
+            put: (endpoint, body) => api.request(endpoint, { method: 'PUT', body: JSON.stringify(body) }),
+            delete: (endpoint) => api.request(endpoint, { method: 'DELETE' })
+        };
+
+        // ======================
+        // Auth Context
+        // ======================
+        const AuthContext = createContext();
+
+        const AuthProvider = ({ children }) => {
+            const [user, setUser] = useState(null);
+            const [loading, setLoading] = useState(true);
+
+            useEffect(() => {
+                const token = localStorage.getItem('splattur_token');
+                if (token) {
+                    api.get('/auth/me')
+                        .then(data => setUser(data.user))
+                        .catch(() => localStorage.removeItem('splattur_token'))
+                        .finally(() => setLoading(false));
+                } else {
+                    setLoading(false);
+                }
+            }, []);
+
+            const login = async (email, password) => {
+                const data = await api.post('/auth/login', { email, password });
+                localStorage.setItem('splattur_token', data.token);
+                setUser(data.user);
+                return data;
+            };
+
+            const register = async (userData) => {
+                const data = await api.post('/auth/register', userData);
+                localStorage.setItem('splattur_token', data.token);
+                setUser(data.user);
+                return data;
+            };
+
+            const logout = () => {
+                localStorage.removeItem('splattur_token');
+                setUser(null);
+            };
+
+            return (
+                <AuthContext.Provider value={{ user, login, register, logout, loading }}>
+                    {children}
+                </AuthContext.Provider>
+            );
+        };
+
+        const useAuth = () => useContext(AuthContext);
+
+        // ======================
+        // Utility Components
+        // ======================
+        const Badge = ({ children, variant = 'default', size = 'sm' }) => {
+            const variants = {
+                default: 'bg-ink/5 text-ink',
+                splat: 'bg-splat/10 text-splat',
+                evidence: 'bg-evidence/10 text-evidence',
+                caution: 'bg-caution/10 text-caution',
+            };
+            const sizes = { xs: 'text-xs px-2 py-0.5', sm: 'text-xs px-2.5 py-1', md: 'text-sm px-3 py-1.5' };
+            return <span className={`inline-flex items-center font-mono font-medium rounded ${variants[variant]} ${sizes[size]}`}>{children}</span>;
+        };
+
+        const Button = ({ children, variant = 'primary', size = 'md', onClick, disabled, className = '', type = 'button' }) => {
+            const variants = {
+                primary: 'bg-ink text-paper hover:bg-ink/90',
+                secondary: 'bg-transparent text-ink border border-ink/20 hover:border-ink/40',
+                splat: 'splat-gradient text-white hover:opacity-90',
+                ghost: 'bg-transparent text-ink hover:bg-ink/5',
+            };
+            const sizes = { sm: 'text-sm px-4 py-2', md: 'text-sm px-6 py-3', lg: 'text-base px-8 py-4' };
+            return (
+                <button type={type} onClick={onClick} disabled={disabled}
+                    className={`font-sans font-medium rounded transition-all duration-200 ${variants[variant]} ${sizes[size]} ${disabled ? 'opacity-50 cursor-not-allowed' : ''} ${className}`}>
+                    {children}
+                </button>
+            );
+        };
+
+        const SignalMeter = ({ level, label }) => {
+            const levels = { low: 1, medium: 2, high: 3, critical: 4 };
+            const colors = { low: 'bg-noise', medium: 'bg-caution', high: 'bg-evidence', critical: 'bg-splat' };
+            return (
+                <div className="flex items-center gap-2">
+                    <span className="text-xs font-mono text-noise uppercase tracking-wider">{label}</span>
+                    <div className="flex gap-1">
+                        {[1, 2, 3, 4].map(i => (
+                            <div key={i} className={`w-2 h-4 rounded-sm ${i <= levels[level] ? colors[level] : 'bg-ink/10'}`} />
+                        ))}
+                    </div>
+                </div>
+            );
+        };
+
+        const Logo = ({ size = 'md' }) => {
+            const sizes = { sm: 'w-6 h-6 text-xs', md: 'w-8 h-8 text-sm', lg: 'w-10 h-10 text-base' };
+            return (
+                <div className="flex items-center gap-2">
+                    <div className={`splat-gradient rounded flex items-center justify-center ${sizes[size]}`}>
+                        <span className="text-white font-mono font-bold">S</span>
+                    </div>
+                    <span className="font-serif text-xl">Splattur</span>
+                </div>
+            );
+        };
+
+        // ======================
+        // Landing Page
+        // ======================
+        const LandingPage = ({ onNavigate }) => {
+            const { user } = useAuth();
+            
+            return (
+                <div className="min-h-screen gradient-mesh">
+                    <nav className="fixed top-0 left-0 right-0 z-50 bg-paper/80 backdrop-blur-sm border-b border-ink/5">
+                        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
+                            <Logo />
+                            <div className="hidden md:flex items-center gap-8">
+                                <button onClick={() => onNavigate('cases')} className="text-sm text-ink/60 hover:text-ink">Browse Cases</button>
+                                <button onClick={() => onNavigate('methodology')} className="text-sm text-ink/60 hover:text-ink">Methodology</button>
+                                <button onClick={() => onNavigate('employer-dashboard')} className="text-sm text-ink/60 hover:text-ink">For Employers</button>
+                            </div>
+                            <div className="flex items-center gap-3">
+                                {user ? (
+                                    <>
+                                        <span className="text-sm text-ink/60">Hi, {user.name.split(' ')[0]}</span>
+                                        <Button variant="splat" size="sm" onClick={() => onNavigate('dashboard')}>Dashboard</Button>
+                                    </>
+                                ) : (
+                                    <>
+                                        <Button variant="ghost" size="sm" onClick={() => onNavigate('login')}>Sign In</Button>
+                                        <Button variant="splat" size="sm" onClick={() => onNavigate('register')}>Get Started</Button>
+                                    </>
+                                )}
+                            </div>
+                        </div>
+                    </nav>
+
+                    <section className="pt-32 pb-20 px-6">
+                        <div className="max-w-5xl mx-auto">
+                            <div className="mb-6"><Badge variant="splat" size="md">Case-Based Hiring Network</Badge></div>
+                            <h1 className="font-serif text-5xl md:text-7xl leading-tight mb-8">
+                                We don't rank candidates.<br />
+                                <span className="italic text-splat">We surface evidence.</span>
+                            </h1>
+                            <p className="text-xl text-ink/60 max-w-2xl mb-12 leading-relaxed">
+                                A decision-support layer for talent risk. Extract signal under realistic constraints. 
+                                Own the definition of "good." Build confidence, not metrics.
+                            </p>
+                            <div className="flex flex-wrap gap-4 mb-16">
+                                <Button variant="splat" size="lg" onClick={() => onNavigate('register')}>Start Building Cases</Button>
+                                <Button variant="secondary" size="lg" onClick={() => onNavigate('cases')}>Explore Case Library</Button>
+                            </div>
+
+                            <div className="relative bg-ink/[0.02] rounded-2xl p-8 border border-ink/5">
+                                <div className="absolute top-4 left-4">
+                                    <span className="font-mono text-xs text-noise uppercase tracking-widest">Signal Extraction</span>
+                                </div>
+                                <div className="grid md:grid-cols-2 gap-12 pt-8">
+                                    <div>
+                                        <h3 className="font-mono text-xs text-noise uppercase tracking-widest mb-4">Traditional Hiring</h3>
+                                        <div className="space-y-3">
+                                            {['Resume keywords', 'Generic assessments', 'Tool proficiency scores', 'One-way evaluation', 'Vendor-owned scoring'].map((item, i) => (
+                                                <div key={i} className="flex items-center gap-3 text-ink/40">
+                                                    <div className="w-1 h-1 rounded-full bg-noise" />
+                                                    <span className="text-sm line-through">{item}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <h3 className="font-mono text-xs text-splat uppercase tracking-widest mb-4">Signal Extraction</h3>
+                                        <div className="space-y-3">
+                                            {['Context-specific challenges', 'Judgment + reasoning capture', 'Multi-signal evaluation', 'You define what counts', 'Evidence over rankings'].map((item, i) => (
+                                                <div key={i} className="flex items-center gap-3 text-ink">
+                                                    <div className="w-1.5 h-1.5 rounded-full bg-splat" />
+                                                    <span className="text-sm font-medium">{item}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section className="py-20 px-6 border-t border-ink/5">
+                        <div className="max-w-4xl mx-auto text-center">
+                            <div className="inline-block mb-8"><div className="splat-line w-24 mx-auto" /></div>
+                            <blockquote className="font-serif text-3xl md:text-4xl italic leading-relaxed mb-8">
+                                "This isn't hiring software — it's a decision-support layer for talent risk."
+                            </blockquote>
+                            <p className="text-ink/60 max-w-2xl mx-auto">
+                                You are not assessing skills — you are extracting signal under realistic constraints. 
+                                The core difference: you own the definition of "good."
+                            </p>
+                        </div>
+                    </section>
+
+                    <section className="py-20 px-6 bg-ink text-paper">
+                        <div className="max-w-6xl mx-auto">
+                            <div className="mb-16">
+                                <Badge variant="default" size="md">The System</Badge>
+                                <h2 className="font-serif text-4xl mt-4">A Signal Refinery, Not a Hiring Tool</h2>
+                            </div>
+                            <div className="grid md:grid-cols-3 gap-8">
+                                {[
+                                    { num: '01', title: 'Design Cases That Mirror Reality', desc: 'Real constraints. Structured ambiguity. Incomplete information. If someone can "study for it," it\'s the wrong case.', details: ['Time pressure', 'Political dynamics', 'Conflicting stakeholders', 'Missing data'] },
+                                    { num: '02', title: 'Extract Multi-Dimensional Signal', desc: 'Capture how candidates frame problems, what they ignore, how they reason under uncertainty, how they communicate tradeoffs.', details: ['Problem framing', 'Uncertainty handling', 'Tradeoff reasoning', 'Meta-cognition'] },
+                                    { num: '03', title: 'Surface Evidence, Not Scores', desc: 'Employers inherit your judgment framework. You package confidence under uncertainty. That\'s the value.', details: ['Decision artifacts', 'Reasoning traces', 'Red/green flags', 'Pattern matching'] }
+                                ].map((step, i) => (
+                                    <div key={i} className="group">
+                                        <div className="text-splat font-mono text-sm mb-4">{step.num}</div>
+                                        <h3 className="font-serif text-2xl mb-3">{step.title}</h3>
+                                        <p className="text-paper/60 mb-6">{step.desc}</p>
+                                        <div className="space-y-2">
+                                            {step.details.map((d, j) => (
+                                                <div key={j} className="flex items-center gap-2 text-sm text-paper/40">
+                                                    <div className="w-4 h-px bg-splat/40" />{d}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </section>
+
+                    <section className="py-20 px-6">
+                        <div className="max-w-6xl mx-auto">
+                            <div className="flex items-end justify-between mb-12">
+                                <div>
+                                    <Badge variant="evidence" size="md">Live Cases</Badge>
+                                    <h2 className="font-serif text-4xl mt-4">Featured Challenges</h2>
+                                </div>
+                                <Button variant="ghost" onClick={() => onNavigate('cases')}>View All Cases →</Button>
+                            </div>
+                            <CaseGrid onNavigate={onNavigate} limit={3} />
+                        </div>
+                    </section>
+
+                    <section className="py-20 px-6 border-t border-ink/5">
+                        <div className="max-w-6xl mx-auto">
+                            <div className="grid md:grid-cols-3 gap-8">
+                                {[
+                                    { type: 'candidate', icon: '◇', color: 'splat', title: 'For Candidates', desc: 'Be seen for your thinking, not your polish. Build a portfolio of decision artifacts that shows how you reason.', points: ['Real challenges from real companies', 'Demonstrate judgment, not just skills', 'Anonymized evaluation reduces bias'] },
+                                    { type: 'employer', icon: '◈', color: 'evidence', title: 'For Employers', desc: 'Curated signal, not candidate volume. See how people actually think before you talk to them.', points: ['Define your own success criteria', 'Evidence-based candidate summaries', 'Fewer candidates, higher confidence'] },
+                                    { type: 'creator', icon: '◆', color: 'caution', title: 'For Case Creators', desc: 'Build cases that extract real signal. Your judgment framework becomes the standard.', points: ['Design signal extraction systems', 'Build defensible evaluation frameworks', 'Scale your judgment, not just content'] }
+                                ].map((item) => (
+                                    <div key={item.type} className="p-8 rounded-xl border border-ink/10 hover:border-splat/30 transition-colors cursor-pointer" onClick={() => onNavigate('register', { type: item.type })}>
+                                        <div className="w-12 h-12 rounded-lg bg-splat/10 flex items-center justify-center mb-6">
+                                            <span className="text-2xl text-splat">{item.icon}</span>
+                                        </div>
+                                        <h3 className="font-serif text-2xl mb-3">{item.title}</h3>
+                                        <p className="text-ink/60 mb-6">{item.desc}</p>
+                                        <ul className="space-y-2 text-sm text-ink/80">
+                                            {item.points.map((p, i) => <li key={i}>• {p}</li>)}
+                                        </ul>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </section>
+
+                    <footer className="py-12 px-6 border-t border-ink/5">
+                        <div className="max-w-6xl mx-auto flex flex-col md:flex-row items-center justify-between gap-6">
+                            <div className="flex items-center gap-4">
+                                <Logo size="sm" />
+                                <span className="text-ink/40 text-sm">Case-Based Hiring Network</span>
+                            </div>
+                            <div className="flex items-center gap-8 text-sm text-ink/40">
+                                <button onClick={() => onNavigate('methodology')}>Methodology</button>
+                                <button onClick={() => onNavigate('cases')}>Cases</button>
+                                <a href="https://splattur.com" className="text-splat">splattur.com</a>
+                            </div>
+                        </div>
+                    </footer>
+                </div>
+            );
+        };
+
+        // ======================
+        // Case Grid (Reusable)
+        // ======================
+        const CaseGrid = ({ onNavigate, limit }) => {
+            const [cases, setCases] = useState([]);
+            const [loading, setLoading] = useState(true);
+            const [error, setError] = useState(null);
+
+            useEffect(() => {
+                api.get(`/cases${limit ? `?limit=${limit}` : ''}`)
+                    .then(data => setCases(data.cases || []))
+                    .catch(err => setError(err.message))
+                    .finally(() => setLoading(false));
+            }, [limit]);
+
+            if (loading) return <div className="text-center py-12 text-ink/40">Loading cases...</div>;
+            if (error) return <div className="text-center py-12 text-ink/40">Unable to load cases. Is the backend running?</div>;
+            if (cases.length === 0) return <div className="text-center py-12 text-ink/40">No cases available yet.</div>;
+
+            return (
+                <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {cases.map((c) => (
+                        <div key={c.id} className="case-card bg-white rounded-xl p-6 border border-ink/5 cursor-pointer" onClick={() => onNavigate('case-detail', c)}>
+                            <div className="flex items-center gap-2 mb-4">
+                                <Badge variant="default">{c.domain}</Badge>
+                                <Badge variant={c.ambiguity_level === 'very_high' ? 'splat' : 'caution'}>
+                                    {c.ambiguity_level?.replace('_', ' ')} Ambiguity
+                                </Badge>
+                            </div>
+                            <h3 className="font-serif text-xl mb-2">{c.title}</h3>
+                            <p className="text-sm text-ink/60 mb-4 line-clamp-2">{c.description}</p>
+                            <div className="flex items-center justify-between pt-4 border-t border-ink/5">
+                                <div className="flex items-center gap-4">
+                                    <span className="text-xs font-mono text-noise">{c.time_limit_minutes} min</span>
+                                    <span className="text-xs font-mono text-noise">{c.difficulty}</span>
+                                </div>
+                                <span className="text-xs text-evidence font-medium">{c.submission_count || 0} completed</span>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            );
+        };
+
+        // ======================
+        // Case Library
+        // ======================
+        const CaseLibrary = ({ onNavigate }) => {
+            const [filters, setFilters] = useState({ domain: '', difficulty: '', search: '' });
+
+            return (
+                <div className="min-h-screen bg-paper">
+                    <header className="bg-ink text-paper py-16 px-6">
+                        <div className="max-w-6xl mx-auto">
+                            <button onClick={() => onNavigate('landing')} className="text-paper/60 hover:text-paper text-sm mb-8 flex items-center gap-2">← Back to Home</button>
+                            <Badge>Case Library</Badge>
+                            <h1 className="font-serif text-4xl md:text-5xl mt-4 mb-4">Challenges That Extract Signal</h1>
+                            <p className="text-paper/60 max-w-2xl">Each case mirrors real constraints: time pressure, ambiguity, incomplete information.</p>
+                        </div>
+                    </header>
+
+                    <div className="border-b border-ink/5 py-6 px-6 sticky top-0 bg-paper/95 backdrop-blur-sm z-40">
+                        <div className="max-w-6xl mx-auto flex flex-wrap items-center gap-4">
+                            <input type="text" placeholder="Search cases..." value={filters.search} onChange={(e) => setFilters({...filters, search: e.target.value})} className="flex-1 min-w-[200px] px-4 py-2 bg-ink/5 rounded-lg text-sm border border-transparent" />
+                            <select value={filters.domain} onChange={(e) => setFilters({...filters, domain: e.target.value})} className="px-4 py-2 bg-ink/5 rounded-lg text-sm border border-transparent">
+                                <option value="">All Domains</option>
+                                <option value="information">Information Systems</option>
+                                <option value="emerging">Emerging Tech</option>
+                                <option value="business">Business Strategy</option>
+                            </select>
+                            <select value={filters.difficulty} onChange={(e) => setFilters({...filters, difficulty: e.target.value})} className="px-4 py-2 bg-ink/5 rounded-lg text-sm border border-transparent">
+                                <option value="">All Levels</option>
+                                <option value="mid-senior">Mid-Senior</option>
+                                <option value="senior">Senior</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div className="py-12 px-6">
+                        <div className="max-w-6xl mx-auto">
+                            <CaseGrid onNavigate={onNavigate} />
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // ======================
+        // Auth Page
+        // ======================
+        const AuthPage = ({ mode, onNavigate }) => {
+            const { login, register } = useAuth();
+            const [userType, setUserType] = useState('candidate');
+            const [formData, setFormData] = useState({ email: '', password: '', name: '', company: '' });
+            const [error, setError] = useState('');
+            const [loading, setLoading] = useState(false);
+            const isRegister = mode === 'register';
+
+            const handleSubmit = async (e) => {
+                e.preventDefault();
+                setError('');
+                setLoading(true);
+                
+                try {
+                    if (isRegister) {
+                        await register({ ...formData, role: userType });
+                    } else {
+                        await login(formData.email, formData.password);
+                    }
+                    onNavigate('dashboard');
+                } catch (err) {
+                    setError(err.message);
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            return (
+                <div className="min-h-screen bg-ink flex">
+                    <div className="hidden lg:flex lg:w-1/2 p-12 flex-col justify-between">
+                        <button onClick={() => onNavigate('landing')} className="flex items-center gap-2 text-paper/60 hover:text-paper">
+                            <Logo />
+                        </button>
+                        <blockquote className="font-serif text-3xl text-paper/80 italic leading-relaxed mb-6">"We don't rank candidates. We surface evidence."</blockquote>
+                        <div className="text-paper/20 text-sm">splattur.com</div>
+                    </div>
+                    <div className="flex-1 bg-paper flex items-center justify-center p-8">
+                        <div className="w-full max-w-md">
+                            <h1 className="font-serif text-3xl mb-2">{isRegister ? 'Create your account' : 'Welcome back'}</h1>
+                            <p className="text-ink/60 mb-8">{isRegister ? 'Join the case-based hiring network' : 'Sign in to continue'}</p>
+                            
+                            {error && <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">{error}</div>}
+                            
+                            {isRegister && (
+                                <div className="mb-8">
+                                    <label className="block text-sm font-medium mb-3">I am a...</label>
+                                    <div className="grid grid-cols-3 gap-3">
+                                        {[{ value: 'candidate', label: 'Candidate', icon: '◇' }, { value: 'employer', label: 'Employer', icon: '◈' }, { value: 'creator', label: 'Case Creator', icon: '◆' }].map(type => (
+                                            <button key={type.value} type="button" onClick={() => setUserType(type.value)} className={`p-4 rounded-xl border text-center transition-all ${userType === type.value ? 'border-splat bg-splat/5' : 'border-ink/10 hover:border-ink/20'}`}>
+                                                <div className="text-2xl mb-1">{type.icon}</div><div className="text-sm">{type.label}</div>
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                            
+                            <form className="space-y-4" onSubmit={handleSubmit}>
+                                {isRegister && <div><label className="block text-sm font-medium mb-2">Full Name</label><input type="text" value={formData.name} onChange={(e) => setFormData({...formData, name: e.target.value})} placeholder="Your name" className="w-full px-4 py-3 bg-white rounded-xl border border-ink/10" required /></div>}
+                                {isRegister && userType === 'employer' && <div><label className="block text-sm font-medium mb-2">Company</label><input type="text" value={formData.company} onChange={(e) => setFormData({...formData, company: e.target.value})} placeholder="Your company" className="w-full px-4 py-3 bg-white rounded-xl border border-ink/10" required /></div>}
+                                <div><label className="block text-sm font-medium mb-2">Email</label><input type="email" value={formData.email} onChange={(e) => setFormData({...formData, email: e.target.value})} placeholder="you@example.com" className="w-full px-4 py-3 bg-white rounded-xl border border-ink/10" required /></div>
+                                <div><label className="block text-sm font-medium mb-2">Password</label><input type="password" value={formData.password} onChange={(e) => setFormData({...formData, password: e.target.value})} placeholder="••••••••" className="w-full px-4 py-3 bg-white rounded-xl border border-ink/10" required minLength={8} /></div>
+                                <Button type="submit" variant="splat" size="lg" className="w-full mt-6" disabled={loading}>{loading ? 'Please wait...' : (isRegister ? 'Create Account' : 'Sign In')}</Button>
+                            </form>
+                            
+                            <div className="mt-6 text-center text-sm text-ink/60">
+                                {isRegister ? <>Already have an account? <button onClick={() => onNavigate('login')} className="text-splat hover:underline">Sign in</button></> : <>Don't have an account? <button onClick={() => onNavigate('register')} className="text-splat hover:underline">Create one</button></>}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // ======================
+        // Dashboard (Role-based)
+        // ======================
+        const Dashboard = ({ onNavigate }) => {
+            const { user, logout } = useAuth();
+            
+            if (!user) {
+                onNavigate('login');
+                return null;
+            }
+
+            return (
+                <div className="min-h-screen bg-paper">
+                    <header className="bg-ink text-paper py-8 px-6">
+                        <div className="max-w-6xl mx-auto flex items-center justify-between">
+                            <div>
+                                <button onClick={() => onNavigate('landing')} className="text-paper/60 hover:text-paper text-sm mb-2">← Home</button>
+                                <h1 className="font-serif text-3xl">Welcome, {user.name}</h1>
+                                <p className="text-paper/60">{user.role.charAt(0).toUpperCase() + user.role.slice(1)} Dashboard</p>
+                            </div>
+                            <Button variant="secondary" onClick={() => { logout(); onNavigate('landing'); }}>Sign Out</Button>
+                        </div>
+                    </header>
+
+                    <div className="py-12 px-6">
+                        <div className="max-w-6xl mx-auto">
+                            {user.role === 'candidate' && (
+                                <div className="space-y-8">
+                                    <div className="flex items-center justify-between">
+                                        <h2 className="font-serif text-2xl">Your Submissions</h2>
+                                        <Button variant="splat" onClick={() => onNavigate('cases')}>Browse Cases</Button>
+                                    </div>
+                                    <SubmissionsList />
+                                </div>
+                            )}
+                            
+                            {user.role === 'creator' && (
+                                <div className="space-y-8">
+                                    <div className="flex items-center justify-between">
+                                        <h2 className="font-serif text-2xl">Your Cases</h2>
+                                        <Button variant="splat" onClick={() => onNavigate('case-creator')}>Create New Case</Button>
+                                    </div>
+                                    <p className="text-ink/60">Case management coming soon. Use the API to create and manage cases.</p>
+                                </div>
+                            )}
+                            
+                            {user.role === 'employer' && (
+                                <div className="space-y-8">
+                                    <h2 className="font-serif text-2xl">Candidate Signals</h2>
+                                    <Button variant="splat" onClick={() => onNavigate('employer-dashboard')}>View Signal Dashboard</Button>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // ======================
+        // Submissions List
+        // ======================
+        const SubmissionsList = () => {
+            const [submissions, setSubmissions] = useState([]);
+            const [loading, setLoading] = useState(true);
+
+            useEffect(() => {
+                api.get('/submissions/my/list')
+                    .then(data => setSubmissions(data.submissions || []))
+                    .catch(console.error)
+                    .finally(() => setLoading(false));
+            }, []);
+
+            if (loading) return <div className="text-ink/40">Loading...</div>;
+            if (submissions.length === 0) return <div className="text-ink/40 text-center py-12">No submissions yet. Browse cases to get started!</div>;
+
+            return (
+                <div className="space-y-4">
+                    {submissions.map(s => (
+                        <div key={s.id} className="p-6 bg-white rounded-xl border border-ink/5">
+                            <div className="flex items-center justify-between mb-2">
+                                <h3 className="font-serif text-lg">{s.case_title}</h3>
+                                <Badge variant={s.status === 'evaluated' ? 'evidence' : s.status === 'submitted' ? 'caution' : 'default'}>{s.status}</Badge>
+                            </div>
+                            <div className="text-sm text-ink/60">
+                                {s.domain} • {Math.round(s.time_spent_seconds / 60)} min • Submitted {new Date(s.submitted_at).toLocaleDateString()}
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            );
+        };
+
+        // ======================
+        // Methodology Page
+        // ======================
+        const MethodologyPage = ({ onNavigate }) => (
+            <div className="min-h-screen bg-paper">
+                <header className="bg-ink text-paper py-16 px-6">
+                    <div className="max-w-4xl mx-auto">
+                        <button onClick={() => onNavigate('landing')} className="text-paper/60 hover:text-paper text-sm mb-8 flex items-center gap-2">← Back to Home</button>
+                        <Badge>Methodology</Badge>
+                        <h1 className="font-serif text-4xl md:text-5xl mt-4 mb-4">The Signal Extraction Framework</h1>
+                        <p className="text-paper/60 max-w-2xl">This isn't hiring software — it's a decision-support layer for talent risk.</p>
+                    </div>
+                </header>
+                <div className="py-16 px-6">
+                    <div className="max-w-4xl mx-auto space-y-16">
+                        <section>
+                            <h2 className="font-serif text-3xl mb-6">The Core Insight</h2>
+                            <p className="text-xl leading-relaxed mb-6 text-ink/80">You are not assessing skills — you are <strong>extracting signal under realistic constraints</strong>.</p>
+                            <p className="leading-relaxed text-ink/80">Traditional hiring tries to measure candidates against abstract competency frameworks. We take a different approach: we create realistic decision environments and observe how people actually think when facing ambiguity, time pressure, and incomplete information.</p>
+                        </section>
+                        <section className="text-center py-8">
+                            <div className="splat-line w-24 mx-auto mb-8" />
+                            <h2 className="font-serif text-3xl mb-4">Ready to Extract Signal?</h2>
+                            <Button variant="splat" size="lg" onClick={() => onNavigate('register')}>Get Started</Button>
+                        </section>
+                    </div>
+                </div>
+            </div>
+        );
+
+        // ======================
+        // Employer Dashboard (Placeholder)
+        // ======================
+        const EmployerDashboard = ({ onNavigate }) => (
+            <div className="min-h-screen bg-paper">
+                <header className="bg-ink text-paper py-12 px-6">
+                    <div className="max-w-6xl mx-auto">
+                        <button onClick={() => onNavigate('landing')} className="text-paper/60 hover:text-paper text-sm mb-6">← Back</button>
+                        <Badge variant="evidence">Employer Signal Dashboard</Badge>
+                        <h1 className="font-serif text-4xl mt-4">Curated Signal, Not Volume</h1>
+                    </div>
+                </header>
+                <div className="py-12 px-6">
+                    <div className="max-w-6xl mx-auto text-center">
+                        <p className="text-ink/60 mb-8">Full employer dashboard available after authentication.</p>
+                        <Button variant="splat" onClick={() => onNavigate('register')}>Sign Up as Employer</Button>
+                    </div>
+                </div>
+            </div>
+        );
+
+        // ======================
+        // Main App
+        // ======================
+        const App = () => {
+            const [currentView, setCurrentView] = useState('landing');
+            const [selectedCase, setSelectedCase] = useState(null);
+
+            const navigate = (view, data = null) => {
+                if (view === 'case-detail' && data) setSelectedCase(data);
+                setCurrentView(view);
+                window.scrollTo(0, 0);
+            };
+
+            return (
+                <AuthProvider>
+                    {currentView === 'landing' && <LandingPage onNavigate={navigate} />}
+                    {currentView === 'cases' && <CaseLibrary onNavigate={navigate} />}
+                    {currentView === 'methodology' && <MethodologyPage onNavigate={navigate} />}
+                    {currentView === 'login' && <AuthPage mode="login" onNavigate={navigate} />}
+                    {currentView === 'register' && <AuthPage mode="register" onNavigate={navigate} />}
+                    {currentView === 'dashboard' && <Dashboard onNavigate={navigate} />}
+                    {currentView === 'employer-dashboard' && <EmployerDashboard onNavigate={navigate} />}
+                </AuthProvider>
+            );
+        };
+
+        ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+    </script>
+</body>
+</html>
